@@ -33,5 +33,7 @@
     "--query-driver=**",
     "--compile-commands-dir=c:\\Users\\PaleYonder\\Desktop\\FreeRTOS_LVGL_v11.3.0\\ESP32-S3N16R8\\build"
   ],
-  "idf.flashType": "UART"
+  "idf.flashType": "UART",
+  "vscode-serial-monitor.lineEnding": "LF",
+  "vscode-serial-monitor.defaultBaudRate": 115200
 }
