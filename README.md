@@ -57,7 +57,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 
 板型选项不用点 menuconfig，都在 `sdkconfig.defaults`（16MB Flash、8MB OPI PSRAM、`partitions.csv` 3MB app、240MHz、FreeRTOS 1000Hz、主任务栈 8KB、TWDT panic、SNTP 3 服务器）。改了 `sdkconfig.defaults` 后删掉 `sdkconfig` 重新 build 即可生效。
 
-构建结果（2026-12-20）：`ESP32-S3N16R8.bin` 395,232 B（0x607e0，3MB 分区剩 87%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
+构建结果（2026-12-20）：`ESP32-S3N16R8.bin` 395,536 B（0x60910，3MB 分区剩 87%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
 
 ## 3. 配置（全部在 `main/config.h`）
 
@@ -65,10 +65,10 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 
 | 宏 | 填什么 |
 | --- | --- |
-| `WIFI_SSID` / `WIFI_PASS` | 2.4GHz WiFi 名称/密码 |
-| `CLOUD_DEVICE` | 新大陆云平台上的**设备标识**（添加设备时自定义的唯一标识） |
-| `CLOUD_KEY` | 平台添加设备时生成的**传输密钥 SecretKey**（普通鉴权方式） |
-| `AI_API_KEY` | AI 服务商的 API 密钥（`sk-...`） |
+| `WIFI_SSID` / `WIFI_PASS` | 2.4GHz WiFi 名称/密码（**待填**） |
+| `CLOUD_DEVICE` | 新大陆云平台上的**设备标识**（已填：`WTC_1145`，项目 127993 设备 100008249） |
+| `CLOUD_KEY` | 平台添加设备时生成的**传输密钥 SecretKey**（普通鉴权方式，已填） |
+| `AI_API_KEY` | AI 服务商的 API 密钥（`sk-...`，**待填**） |
 
 可选：
 
@@ -147,10 +147,11 @@ CRC-16/MODBUS（初值 0xFFFF，多项式 0xA001），覆盖 ver ~ payload
 | 0x02 | STM32→ESP32 | 心跳（10s），收到必回 0x84 `{"online":0/1}` |
 | 0x03 | STM32→ESP32 | ACK/NACK，**seq 沿用 0x81 的 seq**，按 seq 匹配 |
 | 0x04 | STM32→ESP32 | 执行结果（含 state），按 cmd_id 匹配 |
+| 0x05 | STM32→ESP32 | 运行模式切换 `{"mode":0/1}`（0=cloud 1=ai），等价串口 `mode cloud`/`mode ai`，不回 ACK |
 | 0x81 | ESP32→STM32 | 指令 `{"cmd_id","ts","ch","action","duration_ms"}`，1s 无 ACK 重发，最多 3 次 |
 | 0x82 | ESP32→STM32 | 时间同步 `{"ts":unix秒}`，NTP 对时成功后每 60s 发一次 |
 | 0x83 | ESP32→STM32 | 配置 `{"report_ms","heartbeat_ms"}` |
-| 0x84 | ESP32→STM32 | 心跳应答 `{"online":0/1}` |
+| 0x84 | ESP32→STM32 | 心跳应答 `{"online":0/1,"mode":0/1}` |
 
 ## 7. 调试
 
