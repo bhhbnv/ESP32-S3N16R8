@@ -57,7 +57,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 
 板型选项不用点 menuconfig，都在 `sdkconfig.defaults`（16MB Flash、8MB OPI PSRAM、`partitions.csv` 3MB app、240MHz、FreeRTOS 1000Hz、主任务栈 8KB、TWDT panic、SNTP 3 服务器）。改了 `sdkconfig.defaults` 后删掉 `sdkconfig` 重新 build 即可生效。
 
-构建结果（2026-12-20，当前构建 = 已烧录 COM5 这份）：`ESP32-S3N16R8.bin` 841,600 B（0xcd780，3MB 分区剩 73%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
+构建结果（2026-12-20，当前构建 = 已烧录 COM5 这份，AI 已启用）：`ESP32-S3N16R8.bin` 1,031,104 B（0xfbbc0，3MB 分区剩 67%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
 
 ## 3. 配置（全部在 `main/config.h`）
 
@@ -68,11 +68,11 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 | `WIFI_SSID` / `WIFI_PASS` | 2.4GHz WiFi 名称/密码（已填） |
 | `CLOUD_DEVICE` | 新大陆云平台上的**设备标识**（已填：`WTC_1145`，项目 127993 设备 100008249） |
 | `CLOUD_KEY` | 平台添加设备时生成的**传输密钥 SecretKey**（普通鉴权方式，已填） |
-| `AI_API_KEY` | AI 服务商的 API 密钥（`sk-...`，**待填**） |
+| `AI_API_KEY` | AI 服务商的 API 密钥（已填；`AI_API_URL` 用阿里云百炼兼容模式 `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`，`AI_MODEL`=`deepseek-v4.1-flash-1214`） |
 
 可选：
 
-- AI 服务商默认是 DeepSeek（`AI_API_URL` / `AI_MODEL`）。换别家只改这两个宏，预设见 `config.h` 注释（OpenAI / 通义千问 / 豆包 / 智谱）。
+- AI 服务商当前是阿里云百炼兼容模式（`AI_API_URL` = `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`，`AI_MODEL` = `deepseek-v4.1-flash-1214`）。换别家只改这两个宏，预设见 `config.h` 注释（DeepSeek / OpenAI / 通义千问 / 豆包 / 智谱）。
 - `AI_ANALYZE_PERIOD_MS`：AI 自动分析周期，默认 60000ms（60s）；设 0 关闭周期分析，仅手动触发。
 - `CLOUD_AUTH_MODE`：0=普通鉴权（默认）；1=安全鉴权（需同时填 `CLOUD_PROJECT_ID`，依赖 NTP 对时）。
 - 数据点标识 `DP_*` 映射到平台设备 WTC_1145 原有的“智慧农业_12”模板点：`DHT11_temp`/`DHT11_hum`/`Land_1~3`/`SR501_1~2`、`Key_LED`/`Key_Buzzer`/`Key_water1`/`Key_water2`/`Key_5`；必须与平台上的标识**完全一致**。
