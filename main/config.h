@@ -19,8 +19,8 @@
 #define GW_DEFAULT_MODE           0
 
 /* ===================== 1. WiFi ===================== */
-#define WIFI_SSID                 "your-wifi-ssid"     /* 2.4GHz WiFi 名称 */
-#define WIFI_PASS                 "your-wifi-password" /* WiFi 密码 */
+#define WIFI_SSID                 "xixi"     /* 2.4GHz WiFi 名称 */
+#define WIFI_PASS                 "zhrmghgws1949" /* WiFi 密码 */
 #define WIFI_CONNECT_TIMEOUT_MS   15000u               /* 单次连接尝试最长等待 */
 #define WIFI_BACKOFF_MIN_MS       2000u                /* 重连指数退避下限 */
 #define WIFI_BACKOFF_MAX_MS       60000u               /* 重连指数退避上限（需求 FR-E-02） */
