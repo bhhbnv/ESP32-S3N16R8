@@ -9,6 +9,8 @@
  * 详细配置见 config.h，接线与使用说明见 README.md
  */
 #include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <time.h>
@@ -51,6 +53,18 @@ static bool psram_found(void)
 static char s_cmd_line[96];
 static size_t s_cmd_len = 0;
 
+/* 回一行并立即刷出（带 \r\n），保证串口监视器马上看到 */
+static void reply(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    printf("\r\n");
+    fflush(stdout);
+}
+
+/* status 命令：打印模式 / WiFi / 云平台 / STM32 链路 / 传感器 / AI / 堆 的摘要 */
 static void print_status(void)
 {
     gw_sensor_t s;
@@ -63,9 +77,10 @@ static void print_status(void)
            gw_wifi_ip_str(), gw_wifi_rssi());
     printf("cloud       : %s%s\r\n", gw_cloud_state_str(),
            gw_mode_is_cloud() ? "" : " (disabled in ai mode)");
-    printf("stm32 link  : %s  last_rx=%lu ms ago\r\n",
+    printf("stm32 link  : %s  last_rx=%lu ms ago  frames_ok=%lu crc_err=%lu\r\n",
            gw_link_stm32_alive() ? "alive" : "offline",
-           (unsigned long)(millis() - gw_link_last_rx_ms()));
+           (unsigned long)(millis() - gw_link_last_rx_ms()),
+           (unsigned long)gw_link_frames_ok(), (unsigned long)gw_link_crc_errors());
     if (have) {
         printf("sensor      : temp=%.1f humi=%.1f soil=%d/%d/%d human=%d/%d relay=[%d,%d,%d,%d,%d] ts=%lu\r\n",
                s.temp, s.humi, s.soil1, s.soil2, s.soil3, s.human1, s.human2,
@@ -83,6 +98,8 @@ static void print_status(void)
     fflush(stdout);
 }
 
+/* 非阻塞按行读控制台（UART0 → COM5，115200）：回车触发一条命令，
+ * 支持 ai / mode [cloud|ai] / cmd / cfg / ts / status / help。 */
 static void serial_poll(void)
 {
     uint8_t c;
@@ -99,31 +116,67 @@ static void serial_poll(void)
         if (strcmp(s_cmd_line, "ai") == 0) {
             gw_ai_request_now();
         } else if (strcmp(s_cmd_line, "mode") == 0) {
-            printf("mode: %s  (use: mode cloud | mode ai)\r\n", gw_mode_name());
-            fflush(stdout);
+            reply("mode: %s  (use: mode cloud | mode ai)", gw_mode_name());
         } else if (strncmp(s_cmd_line, "mode ", 5) == 0) {
             const char *arg = s_cmd_line + 5;
             while (*arg == ' ') arg++;
             if (strcasecmp(arg, "cloud") == 0) {
                 gw_mode_set(GW_MODE_CLOUD);
-                printf("mode -> %s\r\n", gw_mode_name());
-                fflush(stdout);
+                reply("mode -> %s", gw_mode_name());
             } else if (strcasecmp(arg, "ai") == 0) {
                 gw_mode_set(GW_MODE_AI);
-                printf("mode -> %s\r\n", gw_mode_name());
-                fflush(stdout);
+                reply("mode -> %s", gw_mode_name());
             } else {
-                printf("usage: mode | mode cloud | mode ai\r\n");
-                fflush(stdout);
+                reply("usage: mode | mode cloud | mode ai");
+            }
+        } else if (strncmp(s_cmd_line, "cmd ", 4) == 0) {
+            /* 串口手动下发 0x81：cmd <ch 0~5, 0=全部> <on|off|toggle> [duration_ms] */
+            int ch = -1;
+            char action[16] = {0};
+            unsigned long dur = 0;
+            int n = sscanf(s_cmd_line + 4, "%d %15s %lu", &ch, action, &dur);
+            if (n < 2) {
+                reply("usage: cmd <ch 0-5> <on|off|toggle> [duration_ms]");
+            } else {
+                static uint32_t local_cmd_no = 0;
+                char id[32];
+                snprintf(id, sizeof(id), "local-%lu", (unsigned long)(++local_cmd_no));
+                int slot = gw_link_send_cmd(id, (uint8_t)ch, action, (uint32_t)dur,
+                                            GW_CMD_SRC_LOCAL, NULL);
+                if (slot >= 0) {
+                    reply("0x81 queued: id=%s ch=%d action=%s duration=%lu ms", id, ch, action, dur);
+                } else {
+                    reply("0x81 send failed (bad ch/action or queue full)");
+                }
+            }
+        } else if (strncmp(s_cmd_line, "cfg ", 4) == 0) {
+            /* 串口手动下发 0x83：cfg <report_ms> <heartbeat_ms>，0 = 不改该字段 */
+            unsigned long r = 0, h = 0;
+            int n = sscanf(s_cmd_line + 4, "%lu %lu", &r, &h);
+            if (n < 1 || (r == 0 && h == 0)) {
+                reply("usage: cfg <report_ms> <heartbeat_ms>  (0 = keep)");
+            } else if (gw_link_send_config((uint32_t)r, (uint32_t)h)) {
+                reply("0x83 config sent: report_ms=%lu heartbeat_ms=%lu", r, h);
+            } else {
+                reply("0x83 send failed");
+            }
+        } else if (strncmp(s_cmd_line, "ts ", 3) == 0) {
+            /* 串口手动下发 0x82 时间同步：ts <unix_ts>（不等 NTP） */
+            unsigned long t = strtoul(s_cmd_line + 3, NULL, 10);
+            if (t == 0) {
+                reply("usage: ts <unix_ts>");
+            } else if (gw_link_send_time_sync((uint32_t)t)) {
+                reply("0x82 time sync sent: ts=%lu", t);
+            } else {
+                reply("0x82 send failed");
             }
         } else if (strcmp(s_cmd_line, "status") == 0) {
             print_status();
         } else if (strcmp(s_cmd_line, "help") == 0) {
-            printf("commands: ai | mode [cloud|ai] | status | help\r\n");
-            fflush(stdout);
+            reply("commands: ai | mode [cloud|ai] | cmd <ch> on|off|toggle [ms] | "
+                  "cfg <rep_ms> <hb_ms> | ts <unix_ts> | status | help");
         } else {
-            printf("unknown command: %s (try: ai / status / help)\r\n", s_cmd_line);
-            fflush(stdout);
+            reply("unknown command: %s (try: ai / status / help)", s_cmd_line);
         }
     }
 }

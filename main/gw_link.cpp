@@ -46,6 +46,7 @@ static gw_pending_t s_pending[LINK_CMD_QUEUE_LEN];
 
 static bool s_time_synced_once = false;
 static uint32_t s_last_time_sync_ms = 0;
+static bool s_alive_logged = false;
 
 /* ---------------- 小工具 ---------------- */
 static uint16_t next_tx_seq(void)
@@ -129,7 +130,9 @@ static void handle_sensor(const uint8_t *payload, uint16_t len)
         return;
     }
 
+    bool first = false;
     xSemaphoreTake(s_data_mutex, portMAX_DELAY);
+    first = !s_sensor.valid;
     s_sensor.valid = true;
     s_sensor.rx_ms = millis();
 
@@ -163,6 +166,11 @@ static void handle_sensor(const uint8_t *payload, uint16_t len)
     LOG_D("0x01 temp=%.1f humi=%.1f soil=%d/%d/%d human=%d relay=%d%d%d%d%d",
           snap.temp, snap.humi, snap.soil1, snap.soil2, snap.soil3, snap.human,
           snap.relay[0], snap.relay[1], snap.relay[2], snap.relay[3], snap.relay[4]);
+    if (first) {
+        LOG_I("first 0x01 from STM32: temp=%.1f humi=%.1f soil=%d/%d/%d human=%d relay=%d%d%d%d%d",
+              snap.temp, snap.humi, snap.soil1, snap.soil2, snap.soil3, snap.human,
+              snap.relay[0], snap.relay[1], snap.relay[2], snap.relay[3], snap.relay[4]);
+    }
 
     if (s_sensor_cb) s_sensor_cb(&snap);
 }
@@ -171,8 +179,12 @@ static void handle_heartbeat(const uint8_t *payload, uint16_t len)
 {
     cJSON *root = cJSON_Parse((const char *)payload);
     long v = 0;
+    bool first = false;
+    char fw_seen[16] = {0};
+    unsigned long uptime_seen = 0;
     if (root) {
         xSemaphoreTake(s_data_mutex, portMAX_DELAY);
+        first = !s_sensor.hb_valid;
         s_sensor.hb_valid = true;
         if (gw_get_int(root, "state", &v)) s_sensor.hb_state = (uint8_t)v;
         if (gw_get_int(root, "relay", &v)) {
@@ -185,8 +197,13 @@ static void handle_heartbeat(const uint8_t *payload, uint16_t len)
             strncpy(s_sensor.fw, fw->valuestring, sizeof(s_sensor.fw) - 1);
             s_sensor.fw[sizeof(s_sensor.fw) - 1] = '\0';
         }
+        snprintf(fw_seen, sizeof(fw_seen), "%s", s_sensor.fw);
+        uptime_seen = (unsigned long)s_sensor.hb_uptime;
         xSemaphoreGive(s_data_mutex);
         cJSON_Delete(root);
+        if (first) {
+            LOG_I("first 0x02 heartbeat from STM32: fw=%s uptime=%lu s", fw_seen, uptime_seen);
+        }
     } else {
         LOG_W("0x02 bad json len=%u", (unsigned)len);
     }
@@ -376,16 +393,29 @@ static void poll_time_sync(void)
     uint32_t ms = millis();
     if (s_time_synced_once && (uint32_t)(ms - s_last_time_sync_ms) < LINK_TIME_SYNC_PERIOD_MS) return;
 
-    char payload[48];
-    snprintf(payload, sizeof(payload), "{\"ts\":%lu}", (unsigned long)now);
-    if (send_frame(GW_MSG_TIME_SYNC, next_tx_seq(), payload) > 0) {
-        s_last_time_sync_ms = ms;
-        s_time_synced_once = true;
-        LOG_I("0x82 time sync -> STM32 ts=%lu", (unsigned long)now);
+    gw_link_send_time_sync((uint32_t)now);
+}
+
+/* 链路从断开变在线 / 在线变超时各打一条 INFO，方便联调时在 monitor 里看 */
+static void poll_link_state_log(void)
+{
+    bool alive = gw_link_stm32_alive();
+    if (alive == s_alive_logged) return;
+    if (alive) {
+        LOG_I("STM32 link UP: frames_ok=%lu crc_err=%lu",
+              (unsigned long)s_parser.framesOk(), (unsigned long)s_parser.crcErrors());
+    } else {
+        LOG_W("STM32 link DOWN: no frame for %lu ms", (unsigned long)LINK_STM32_TIMEOUT_MS);
     }
+    s_alive_logged = alive;
 }
 
 /* ---------------- 对外接口 ---------------- */
+
+/* 初始化 UART1 与链路状态。
+ * 锁与线程约定（注意 app_main 主循环是唯一调用 gw_link_poll 的任务）：
+ *   s_data_mutex —— 保护 s_sensor（传感器快照 + 继电器影子状态），AI 任务在 core 0 也会读；
+ *   s_cmd_mutex  —— 保护 s_pending（待执行指令表）与 s_tx_seq；取锁后先拷贝出局部副本再释放锁。 */
 void gw_link_init(void)
 {
     if (s_data_mutex == NULL) s_data_mutex = xSemaphoreCreateMutex();
@@ -397,6 +427,7 @@ void gw_link_init(void)
     s_tx_seq = LINK_TX_SEQ_START;
     s_last_rx_ms = 0;
     s_time_synced_once = false;
+    s_alive_logged = false;
 
     uart_config_t ucfg = {};
     ucfg.baud_rate = STM32_UART_BAUD;
@@ -430,6 +461,7 @@ void gw_link_poll(void)
 
     poll_pending();
     poll_time_sync();
+    poll_link_state_log();
 }
 
 void gw_link_set_sensor_cb(GwSensorCb cb) { s_sensor_cb = cb; }
@@ -466,19 +498,28 @@ bool gw_link_relay_state(uint8_t ch0based)
 
 uint32_t gw_link_last_rx_ms(void) { return s_last_rx_ms; }
 
+uint32_t gw_link_frames_ok(void) { return s_parser.framesOk(); }
+uint32_t gw_link_crc_errors(void) { return s_parser.crcErrors(); }
+
 bool gw_link_stm32_alive(void)
 {
     if (s_last_rx_ms == 0) return false;
     return (uint32_t)(millis() - s_last_rx_ms) <= LINK_STM32_TIMEOUT_MS;
 }
 
+/* 0x81 只接受 on / off / toggle 三种动作（与 STM32 app_downlink.c 的白名单一致） */
+static bool action_valid(const char *action)
+{
+    return action != NULL &&
+           (strcmp(action, "on") == 0 || strcmp(action, "off") == 0 || strcmp(action, "toggle") == 0);
+}
+
+/* 下发 0x81 指令：找空槽 → 分配 seq → 立即发帧；等 ACK/重发/超时由 poll_pending 处理。
+ * ch 0 = 全部继电器，1~5 = 单路；cmd_id 会做字符清洗（sanitize_id）。 */
 int gw_link_send_cmd(const char *cmd_id, uint8_t ch, const char *action,
                      uint32_t duration_ms, uint8_t source, const char *cloud_cmdid)
 {
-    if (action == NULL) return -1;
-    if (strcmp(action, "on") != 0 && strcmp(action, "off") != 0 && strcmp(action, "toggle") != 0) {
-        return -1;
-    }
+    if (!action_valid(action)) return -1;
     if (ch > GW_RELAY_COUNT) return -1;
 
     int idx = -1;
@@ -538,4 +579,16 @@ bool gw_link_send_config(uint32_t report_ms, uint32_t heartbeat_ms)
     if (n <= 0 || (size_t)n >= sizeof(payload)) return false;
     LOG_I("0x83 config -> STM32 %s", payload);
     return send_frame(GW_MSG_CONFIG, next_tx_seq(), payload) > 0;
+}
+
+bool gw_link_send_time_sync(uint32_t ts)
+{
+    if (ts == 0) return false;
+    char payload[48];
+    snprintf(payload, sizeof(payload), "{\"ts\":%lu}", (unsigned long)ts);
+    if (send_frame(GW_MSG_TIME_SYNC, next_tx_seq(), payload) == 0) return false;
+    s_last_time_sync_ms = millis();
+    s_time_synced_once = true;
+    LOG_I("0x82 time sync -> STM32 ts=%lu", (unsigned long)ts);
+    return true;
 }

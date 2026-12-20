@@ -57,6 +57,8 @@ uint8_t  gw_link_relay_bitmap(void);
 bool     gw_link_relay_state(uint8_t ch0based);
 uint32_t gw_link_last_rx_ms(void);
 bool     gw_link_stm32_alive(void);
+uint32_t gw_link_frames_ok(void);
+uint32_t gw_link_crc_errors(void);
 
 /* 下发 0x81 执行器指令。cmd_id 唯一字符串（≤63 字符，非法字符会被替换成 '_'）。
  * 返回队列槽位 >=0 成功，-1 失败（队列满/参数非法）。 */
@@ -64,5 +66,7 @@ int  gw_link_send_cmd(const char *cmd_id, uint8_t ch, const char *action,
                       uint32_t duration_ms, uint8_t source, const char *cloud_cmdid);
 /* 下发 0x83 配置（传 0 表示该字段不改，至少一个 >0） */
 bool gw_link_send_config(uint32_t report_ms, uint32_t heartbeat_ms);
+/* 立即下发 0x82 时间同步（串口 `ts` 调试命令用，不等 NTP） */
+bool gw_link_send_time_sync(uint32_t ts);
 
 #endif /* GW_LINK_H */
