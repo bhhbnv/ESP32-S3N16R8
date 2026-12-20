@@ -374,14 +374,22 @@ static void handle_ai_cmd(const char *cmdid)
     send_cmd_resp(cmdid, 0, "{\"ai\":1}");
 }
 
-/* apitag = config：data 里取 report_ms / heartbeat_ms，转 0x83 下发 STM32 */
+/* apitag = config：data 里取 report_ms / heartbeat_ms，转 0x83 下发 STM32。
+ * data 可以是 JSON 对象，也可以是 JSON 文本字符串（平台字符型执行器下发的是字符串）。 */
 static void handle_config_cmd(const char *cmdid, const cJSON *data)
 {
     long r = 0, h = 0;
-    if (cJSON_IsObject(data)) {
-        gw_get_int(data, "report_ms", &r);
-        gw_get_int(data, "heartbeat_ms", &h);
+    cJSON *parsed = NULL;
+    const cJSON *obj = data;
+    if (cJSON_IsString(data) && data->valuestring) {
+        parsed = cJSON_Parse(data->valuestring);
+        obj = parsed;
     }
+    if (cJSON_IsObject(obj)) {
+        gw_get_int(obj, "report_ms", &r);
+        gw_get_int(obj, "heartbeat_ms", &h);
+    }
+    if (parsed) cJSON_Delete(parsed);
     if (r > 0 || h > 0) {
         gw_link_send_config(r > 0 ? (uint32_t)r : 0, h > 0 ? (uint32_t)h : 0);
         send_cmd_resp(cmdid, 0, "{\"config\":1}");

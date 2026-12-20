@@ -31,8 +31,8 @@
  */
 #define CLOUD_HOST                "ndp.nlecloud.com"
 #define CLOUD_PORT                8600
-#define CLOUD_DEVICE              "your-device-id"      /* 平台上的设备标识 device */
-#define CLOUD_KEY                 "your-device-secret-key" /* 设备传输密钥 SecretKey */
+#define CLOUD_DEVICE              "WTC_1145"            /* 平台上的设备标识 device（项目 127993 设备 100008249） */
+#define CLOUD_KEY                 "abbc6f1dd2d5498f9a8e28cf663ef994" /* 设备传输密钥 SecretKey */
 #define CLOUD_VER                 "v1.1"                /* 连接请求里的 ver */
 
 /* 鉴权方式（协议第 4 章）：
