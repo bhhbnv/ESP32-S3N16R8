@@ -198,6 +198,26 @@ static void handle_heartbeat(const uint8_t *payload, uint16_t len)
     LOG_D("0x02 heartbeat -> 0x84 %s", ack);
 }
 
+/* 在 s_pending 里找槽位（调用者须持有 s_cmd_mutex） */
+static int find_pending_by_seq(uint16_t seq)
+{
+    for (int i = 0; i < LINK_CMD_QUEUE_LEN; i++) {
+        if (s_pending[i].used && !s_pending[i].acked && s_pending[i].seq == seq) return i;
+    }
+    return -1;
+}
+
+static int find_pending_by_cmdid(const char *cmd_id)
+{
+    for (int i = 0; i < LINK_CMD_QUEUE_LEN; i++) {
+        if (s_pending[i].used && strcmp(s_pending[i].cmd_id, cmd_id) == 0) return i;
+    }
+    return -1;
+}
+
+/* 收到 0x03 ACK/NACK：按 seq 匹配待执行指令（STM32 的 ACK 沿用 0x81 的 seq）。
+ *   result=0 → 标记 acked，等 0x04 执行结果（见 poll_pending 的 2s 超时）；
+ *   result≠0 → 直接判失败并通知回调（result 码原样带给云平台）。 */
 static void handle_ack(uint16_t seq, const uint8_t *payload, uint16_t len)
 {
     cJSON *root = cJSON_Parse((const char *)payload);
@@ -209,14 +229,11 @@ static void handle_ack(uint16_t seq, const uint8_t *payload, uint16_t len)
         LOG_W("0x03 bad json len=%u", (unsigned)len);
     }
 
-    int idx = -1;
-    xSemaphoreTake(s_cmd_mutex, portMAX_DELAY);
-    for (int i = 0; i < LINK_CMD_QUEUE_LEN; i++) {
-        if (s_pending[i].used && !s_pending[i].acked && s_pending[i].seq == seq) { idx = i; break; }
-    }
     gw_pending_t copy;
     bool failed = false;
     bool ok_ack = false;
+    xSemaphoreTake(s_cmd_mutex, portMAX_DELAY);
+    int idx = find_pending_by_seq(seq);
     if (idx >= 0) {
         if (result == 0) {
             s_pending[idx].acked = true;
@@ -243,6 +260,8 @@ static void handle_ack(uint16_t seq, const uint8_t *payload, uint16_t len)
     }
 }
 
+/* 收到 0x04 执行结果：按 cmd_id 匹配待执行指令并结束它。
+ * state 用来刷新继电器影子状态（ch=0 时 state 是 5 路位图，ch=1~5 时是单路 0/1）。 */
 static void handle_exec_result(const uint8_t *payload, uint16_t len)
 {
     cJSON *root = cJSON_Parse((const char *)payload);
@@ -265,12 +284,9 @@ static void handle_exec_result(const uint8_t *payload, uint16_t len)
         xSemaphoreGive(s_data_mutex);
     }
 
-    int idx = -1;
-    xSemaphoreTake(s_cmd_mutex, portMAX_DELAY);
-    for (int i = 0; i < LINK_CMD_QUEUE_LEN; i++) {
-        if (s_pending[i].used && strcmp(s_pending[i].cmd_id, cmd_id) == 0) { idx = i; break; }
-    }
     gw_pending_t copy;
+    xSemaphoreTake(s_cmd_mutex, portMAX_DELAY);
+    int idx = find_pending_by_cmdid(cmd_id);
     if (idx >= 0) {
         copy = s_pending[idx];
         s_pending[idx].used = false;
@@ -299,6 +315,13 @@ static void on_frame(uint8_t type, uint16_t seq, const uint8_t *payload, uint16_
 }
 
 /* ---------------- 指令超时/重发 ---------------- */
+/* 每轮主循环检查待执行槽位（s_pending，受 s_cmd_mutex 保护）：
+ *   1) 未 ACK 且距上次发送 ≥ LINK_CMD_ACK_TIMEOUT_MS(1s)：
+ *        retries < LINK_CMD_MAX_RETRIES(3) → 按原 seq 重发 0x81；
+ *        已重发满 3 次仍无 ACK → 判超时失败，result = GW_RESULT_TIMEOUT(4)。
+ *   2) 已 ACK 且距 ACK ≥ LINK_CMD_EXEC_TIMEOUT_MS(2s) 仍没等到 0x04：
+ *        按成功结束（ok=true），state 传 -1 表示没拿到执行结果。
+ * 发送/回调都在锁外进行，避免持锁发串口或回调进云平台。 */
 static void poll_pending(void)
 {
     uint32_t now = millis();

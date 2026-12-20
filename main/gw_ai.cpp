@@ -95,7 +95,13 @@ static void build_user_content(const gw_sensor_t *s, char *out, size_t size)
              gw_link_relay_bitmap());
 }
 
-/* 校验并下发一条 AI 指令，成功返回 true */
+/* 校验并下发一条 AI 指令，成功返回 true。
+ * 安全护栏（逐项检查，防止 AI 乱动继电器）：
+ *   1. ch 必须是 0~5（0=全部），action 必须是 on/off/toggle；
+ *   2. duration_ms 限幅在 0 ~ GW_CMD_DURATION_MAX_MS（24h）；
+ *   3. 当前已经是目标状态的（单路/全部都一样）直接跳过；
+ *   4. 同一个 "ch:action" 在 AI_DUP_WINDOW_MS（30s）内不重复执行；
+ *   5. 走 gw_link_send_cmd 正常 0x81 队列（ACK/重发/执行结果全由链路层负责）。 */
 static bool apply_ai_cmd(const cJSON *c, time_t now, uint32_t ms)
 {
     if (!cJSON_IsObject(c)) return false;
@@ -112,7 +118,7 @@ static bool apply_ai_cmd(const cJSON *c, time_t now, uint32_t ms)
         if (!gw_get_int(c, "duration", &dur)) dur = 0;
     }
     if (dur < 0) dur = 0;
-    if (dur > 86400000L) dur = 86400000L;
+    if (dur > GW_CMD_DURATION_MAX_MS) dur = GW_CMD_DURATION_MAX_MS;
 
     /* 当前已经是目标状态就不重复下发 */
     if (ch == 0) {
@@ -198,12 +204,19 @@ static esp_err_t ai_http_event(esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
+/* 一次完整 AI 分析：
+ *   1) 组请求：把传感器快照拼成 user content，加上 AI_SYSTEM_PROMPT，组 OpenAI 兼容请求体
+ *   2) HTTPS：esp_http_client POST，响应在 HTTP_EVENT_ON_DATA 回调里攒进 8KB 缓冲
+ *   3) 解析 choices[0].message.content
+ *   4) extract_json_object：从 content 里抠出第一个平衡的 {...}（去掉 ```json 围栏/前后废话）
+ *   5) apply_ai_commands：校验并下发每条指令（走 0x81 → STM32）
+ * 结果摘要写进 s_last_result 供 status 命令显示。 */
 static void run_analysis(const gw_sensor_t *snap)
 {
     char user_content[256];
     build_user_content(snap, user_content, sizeof(user_content));
 
-    /* 组请求体 */
+    /* 1) 组请求体 */
     cJSON *req = cJSON_CreateObject();
     cJSON_AddStringToObject(req, "model", AI_MODEL);
     cJSON *msgs = cJSON_AddArrayToObject(req, "messages");
@@ -225,6 +238,7 @@ static void run_analysis(const gw_sensor_t *snap)
 
     LOG_I("AI request: %s", user_content);
 
+    /* 2) HTTPS 请求：响应数据由 ai_http_event 追加到 resp.buf */
     ai_resp_t resp;
     resp.cap = AI_RESP_BUF_SIZE;
     resp.len = 0;
@@ -281,6 +295,7 @@ static void run_analysis(const gw_sensor_t *snap)
 
     LOG_D("AI raw resp (%u bytes)", (unsigned)resp.len);
 
+    /* 3) 解析 OpenAI 兼容响应：choices[0].message.content */
     cJSON *resp_root = cJSON_Parse(resp.buf);
     if (resp_root == NULL) {
         LOG_E("AI response not json: %.100s", resp.buf);
@@ -307,6 +322,7 @@ static void run_analysis(const gw_sensor_t *snap)
 
     LOG_I("AI content: %.300s", content);
 
+    /* 4) 抠出 JSON 对象，5) 解析并下发 commands */
     char json_part[640];
     if (!extract_json_object(content, json_part, sizeof(json_part))) {
         LOG_W("AI content has no JSON object");

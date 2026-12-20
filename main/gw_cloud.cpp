@@ -1,3 +1,25 @@
+/*
+ * gw_cloud.cpp —— 新大陆物联网云平台 TCP 接入（《设备接入协议-TCP.doc》）
+ *
+ * 职责：连平台（t=1 连接 / t=2 响应）、上报传感器数据（t=3 / t=4）、
+ *       收平台命令并转 0x81 下发 STM32（t=5 → t=6）、心跳 $#AT#/$OK##、
+ *       断网缓存 200 条（PSRAM）重连补传、cmdid 去重。
+ *
+ * 状态机（s_state）：
+ *   CLOUD_ST_DISCONNECTED --sock_open+发送 t=1--> CLOUD_ST_AUTH_WAIT
+ *   CLOUD_ST_AUTH_WAIT    --收到 t=2 status=0-->  CLOUD_ST_ONLINE
+ *   任何一步失败/超时/断网 → cloud_disconnect() 回到 DISCONNECTED，按指数退避重连。
+ *
+ * 数据流：
+ *   STM32 0x01 帧 → gw_link 回调 on_sensor() → cache_push() 进环形缓存
+ *   主循环 gw_cloud_poll() → ONLINE 时从缓存最旧一条发 t=3 → 有变化再进缓存
+ *   平台 t=5 命令 → handle_cmd_req() → gw_link_send_cmd() 下发 0x81
+ *   gw_link 完成回调 on_cmd_done() → send_cmd_resp() 回 t=6
+ *
+ * 本文件的静态状态（只有主循环任务访问，不加锁）：
+ *   s_sock/s_state/s_backoff_ms/s_next_retry_ms/s_conn_ms/s_last_ping_ms/s_last_push_ms/s_msgid
+ *   s_cache*（断网缓存）、s_dedup_ids/s_dedup_head（cmdid 去重环）、s_rx/s_rx_len（收包缓冲）
+ */
 #include "gw_cloud.h"
 #include "config.h"
 #include "gw_log.h"
@@ -313,7 +335,9 @@ static void send_cmd_resp(const char *cmdid, int status, const char *data_json)
     }
 }
 
-/* gw_link 在指令真正执行完（ACK/超时）后回调 */
+/* gw_link 在指令真正执行完（ACK/超时）后回调：给云命令回 t=6，AI 指令只写日志。
+ * t=6 的 status 映射：STM32 执行成功（ok）→ 0，失败或超时 → 1；
+ * data 里带链路层原始 result 码（0 成功 / 1 通道非法 / 2 失败 / 3 未知 / 4 超时）。 */
 static void on_cmd_done(uint8_t source, const char *cmd_id, const char *cloud_cmdid,
                         bool ok, int result, uint8_t ch, const char *action, int state)
 {
@@ -336,6 +360,90 @@ static const char *const k_relay_tags[GW_RELAY_COUNT] = {
     DP_RELAY_CH1, DP_RELAY_CH2, DP_RELAY_CH3, DP_RELAY_CH4, DP_RELAY_CH5
 };
 
+/* apitag 是否 AI 触发标记（ai / ai_ask / ai_trigger） */
+static bool tag_is_ai(const char *tag)
+{
+    return tag && (strcasecmp(tag, CLOUD_TAG_AI) == 0 || strcasecmp(tag, "ai_ask") == 0 ||
+                   strcasecmp(tag, "ai_trigger") == 0);
+}
+
+/* apitag = ai：请求 AI 立即分析一次，回成功 */
+static void handle_ai_cmd(const char *cmdid)
+{
+    gw_ai_request_now();
+    send_cmd_resp(cmdid, 0, "{\"ai\":1}");
+}
+
+/* apitag = config：data 里取 report_ms / heartbeat_ms，转 0x83 下发 STM32 */
+static void handle_config_cmd(const char *cmdid, const cJSON *data)
+{
+    long r = 0, h = 0;
+    if (cJSON_IsObject(data)) {
+        gw_get_int(data, "report_ms", &r);
+        gw_get_int(data, "heartbeat_ms", &h);
+    }
+    if (r > 0 || h > 0) {
+        gw_link_send_config(r > 0 ? (uint32_t)r : 0, h > 0 ? (uint32_t)h : 0);
+        send_cmd_resp(cmdid, 0, "{\"config\":1}");
+    } else {
+        send_cmd_resp(cmdid, 1, "{\"error\":\"bad config\"}");
+    }
+}
+
+/* apitag = relay_state（data 为位图数字）：逐路与当前状态比较，只对变化的通道下发 0x81 */
+static void handle_relay_state_cmd(const char *cmdid, const cJSON *data)
+{
+    int bm = (int)data->valuedouble;
+    int queued = 0;
+    for (int i = 0; i < GW_RELAY_COUNT; i++) {
+        int want = (bm >> i) & 1;
+        if ((int)gw_link_relay_state((uint8_t)i) == want) continue;
+        char subid[80];
+        snprintf(subid, sizeof(subid), "%s-ch%d", cmdid, i + 1);
+        if (gw_link_send_cmd(subid, (uint8_t)(i + 1), want ? "on" : "off", 0,
+                             GW_CMD_SRC_LOCAL, NULL) >= 0) queued++;
+    }
+    dedup_add(cmdid);
+    char resp[48];
+    snprintf(resp, sizeof(resp), "{\"queued\":%d}", queued);
+    send_cmd_resp(cmdid, 0, resp);
+}
+
+/* 解析单路/全部继电器命令：apitag = relay1~5 或 relay_all/relay，或 data 对象里带 ch/channel。
+ * 返回 true 表示 ch / action 合法；duration_ms 超出范围时按 GW_CMD_DURATION_MAX_MS 限幅。 */
+static bool parse_relay_cmd(const char *tag, const cJSON *data,
+                            int *ch, const char **action, uint32_t *duration)
+{
+    *ch = -1;
+    *action = NULL;
+    *duration = 0;
+
+    if (tag) {
+        for (int i = 0; i < GW_RELAY_COUNT; i++) {
+            if (strcasecmp(tag, k_relay_tags[i]) == 0) { *ch = i + 1; break; }
+        }
+        if (*ch < 0 && (strcasecmp(tag, DP_RELAY_ALL) == 0 || strcasecmp(tag, "relay") == 0)) *ch = 0;
+    }
+    if (*ch >= 0) {
+        *action = gw_action_from_json(data);
+    } else if (cJSON_IsObject(data)) {
+        long v = 0;
+        if (gw_get_int(data, "ch", &v) || gw_get_int(data, "channel", &v)) *ch = (int)v;
+        *action = gw_action_from_json(data);
+    }
+
+    if (cJSON_IsObject(data)) {
+        long d = 0;
+        if (gw_get_int(data, "duration_ms", &d) || gw_get_int(data, "duration", &d)) {
+            if (d < 0) d = 0;
+            if (d > GW_CMD_DURATION_MAX_MS) d = GW_CMD_DURATION_MAX_MS;
+            *duration = (uint32_t)d;
+        }
+    }
+    return (*ch >= 0 && *ch <= GW_RELAY_COUNT && *action != NULL);
+}
+
+/* 平台命令 t=5 入口：去重 → 按 apitag 分派 → 继电器指令走 0x81 队列 */
 static void handle_cmd_req(cJSON *root)
 {
     char cmdid[64] = {0};
@@ -360,77 +468,17 @@ static void handle_cmd_req(cJSON *root)
         return;
     }
 
-    /* 触发一次 AI 分析 */
-    if (tag && (strcasecmp(tag, CLOUD_TAG_AI) == 0 || strcasecmp(tag, "ai_ask") == 0 ||
-                strcasecmp(tag, "ai_trigger") == 0)) {
-        gw_ai_request_now();
-        send_cmd_resp(cmdid, 0, "{\"ai\":1}");
-        return;
-    }
-
-    /* 配置下发 → 0x83 */
-    if (tag && strcasecmp(tag, CLOUD_TAG_CONFIG) == 0) {
-        long r = 0, h = 0;
-        if (cJSON_IsObject(data)) {
-            gw_get_int(data, "report_ms", &r);
-            gw_get_int(data, "heartbeat_ms", &h);
-        }
-        if (r > 0 || h > 0) {
-            gw_link_send_config(r > 0 ? (uint32_t)r : 0, h > 0 ? (uint32_t)h : 0);
-            send_cmd_resp(cmdid, 0, "{\"config\":1}");
-        } else {
-            send_cmd_resp(cmdid, 1, "{\"error\":\"bad config\"}");
-        }
-        return;
-    }
-
-    /* relay_state 位图：逐路比较，只下发有变化的通道 */
+    if (tag_is_ai(tag)) { handle_ai_cmd(cmdid); return; }
+    if (tag && strcasecmp(tag, CLOUD_TAG_CONFIG) == 0) { handle_config_cmd(cmdid, data); return; }
     if (tag && strcasecmp(tag, DP_RELAY_STATE) == 0 && cJSON_IsNumber(data)) {
-        int bm = (int)data->valuedouble;
-        int queued = 0;
-        for (int i = 0; i < GW_RELAY_COUNT; i++) {
-            int want = (bm >> i) & 1;
-            if ((int)gw_link_relay_state((uint8_t)i) == want) continue;
-            char subid[80];
-            snprintf(subid, sizeof(subid), "%s-ch%d", cmdid, i + 1);
-            if (gw_link_send_cmd(subid, (uint8_t)(i + 1), want ? "on" : "off", 0,
-                                 GW_CMD_SRC_LOCAL, NULL) >= 0) queued++;
-        }
-        dedup_add(cmdid);
-        char resp[48];
-        snprintf(resp, sizeof(resp), "{\"queued\":%d}", queued);
-        send_cmd_resp(cmdid, 0, resp);
+        handle_relay_state_cmd(cmdid, data);
         return;
     }
 
     int ch = -1;
     const char *action = NULL;
-
-    if (tag) {
-        for (int i = 0; i < GW_RELAY_COUNT; i++) {
-            if (strcasecmp(tag, k_relay_tags[i]) == 0) { ch = i + 1; break; }
-        }
-        if (ch < 0 && (strcasecmp(tag, DP_RELAY_ALL) == 0 || strcasecmp(tag, "relay") == 0)) ch = 0;
-    }
-    if (ch >= 0) {
-        action = gw_action_from_json(data);
-    } else if (cJSON_IsObject(data)) {
-        long v = 0;
-        if (gw_get_int(data, "ch", &v) || gw_get_int(data, "channel", &v)) ch = (int)v;
-        action = gw_action_from_json(data);
-    }
-
     uint32_t duration = 0;
-    if (cJSON_IsObject(data)) {
-        long d = 0;
-        if (gw_get_int(data, "duration_ms", &d) || gw_get_int(data, "duration", &d)) {
-            if (d < 0) d = 0;
-            if (d > 86400000L) d = 86400000L;
-            duration = (uint32_t)d;
-        }
-    }
-
-    if (ch < 0 || ch > GW_RELAY_COUNT || action == NULL) {
+    if (!parse_relay_cmd(tag, data, &ch, &action, &duration)) {
         LOG_W("cloud cmd invalid: ch=%d action=%s", ch, action ? action : "null");
         send_cmd_resp(cmdid, 1, "{\"error\":\"bad command\"}");
         return;
@@ -498,6 +546,11 @@ static void handle_cloud_json(const char *json)
     cJSON_Delete(root);
 }
 
+/* parse_rx：从 s_rx 缓冲里切出平台报文（$...$OK## 心跳响应 / 完整的 {...} JSON 对象）并分派。
+ * 缓冲边界（s_rx[2048]）：
+ *   - 数据不够切出一条完整报文就 return，等 cloud_read 再读；不完整的数据留在缓冲里。
+ *   - 缓冲快满（剩 <8 B）还切不出完整报文，丢弃最旧 1 字节重新找起点（防止死等卡死）。
+ *   - 无法识别的字节同样逐字节丢弃。 */
 static void parse_rx(void)
 {
     while (s_rx_len > 0) {
@@ -559,6 +612,9 @@ static void parse_rx(void)
     }
 }
 
+/* cloud_read：把 socket 里可读的数据全读进 s_rx 并交给 parse_rx；每次 recv 最多 512 B。
+ * 错误处理：recv=0（对端关闭）或非 EAGAIN 错误 → cloud_disconnect()；EAGAIN/EINTR → 本轮读完返回。
+ * 注：parse_rx 里可能触发 cloud_disconnect()（鉴权失败等），所以每轮都要检查 s_sock。 */
 static void cloud_read(void)
 {
     while (s_sock >= 0) {
@@ -583,9 +639,10 @@ static void cloud_read(void)
 }
 
 /* ---------------- 连接管理 ---------------- */
-static void schedule_retry(uint32_t ms)
+
+/* 安排下一次重连：按当前退避时间排期，并把退避翻倍（上限 CLOUD_RECONNECT_MAX_MS） */
+static void schedule_retry(void)
 {
-    (void)ms;
     s_next_retry_ms = millis() + s_backoff_ms;
     if (s_backoff_ms * 2 > CLOUD_RECONNECT_MAX_MS) s_backoff_ms = CLOUD_RECONNECT_MAX_MS;
     else s_backoff_ms *= 2;
@@ -598,7 +655,7 @@ static void cloud_disconnect(const char *why)
     s_state = CLOUD_ST_DISCONNECTED;
     s_rx_len = 0;
     s_conn_ms = 0;
-    schedule_retry(0);
+    schedule_retry();
 }
 
 static void cloud_try_connect(void)
@@ -606,7 +663,7 @@ static void cloud_try_connect(void)
     LOG_I("cloud connecting %s:%d ...", CLOUD_HOST, CLOUD_PORT);
     if (!sock_open()) {
         LOG_W("cloud tcp connect failed, retry in %lu ms", (unsigned long)s_backoff_ms);
-        schedule_retry(0);
+        schedule_retry();
         return;
     }
 
@@ -625,7 +682,7 @@ static void cloud_try_connect(void)
         if (sock_send(s, strlen(s)) < 0) {
             cJSON_free(s);
             sock_close();
-            schedule_retry(0);
+            schedule_retry();
             return;
         }
         cJSON_free(s);
@@ -688,13 +745,9 @@ void gw_cloud_on_disable(void)
 
 void gw_cloud_poll(void)
 {
-    /* AI 模式：不连新大陆云平台 */
+    /* AI 模式：不连新大陆云平台（断开已有连接、不再重连） */
     if (!gw_mode_is_cloud()) {
-        if (s_state != CLOUD_ST_DISCONNECTED) {
-            sock_close();
-            s_state = CLOUD_ST_DISCONNECTED;
-            s_rx_len = 0;
-        }
+        gw_cloud_on_disable();
         return;
     }
 

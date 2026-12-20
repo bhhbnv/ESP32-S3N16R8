@@ -13,17 +13,17 @@
 #include "esp_netif.h"
 #include "esp_sntp.h"
 
-static bool s_wifi_ready = false;
-static volatile bool s_sta_started = false;
-static volatile bool s_connected = false;
-static volatile bool s_trying = false;
-static volatile bool s_attempt_failed = false;
-static bool s_was_connected = false;
-static bool s_ntp_started = false;
-static uint32_t s_try_ms = 0;
-static uint32_t s_next_attempt_ms = 0;
-static uint32_t s_backoff_ms = WIFI_BACKOFF_MIN_MS;
-static char s_ip[16] = "0.0.0.0";
+static bool s_wifi_ready = false;           /* gw_wifi_init() 是否完整初始化成功（SSID 未配时为 false） */
+static volatile bool s_sta_started = false; /* WiFi 事件回调置位：STA 已启动，可以发起连接 */
+static volatile bool s_connected = false;   /* WiFi 事件回调置位：已拿到 IP */
+static volatile bool s_trying = false;      /* poll 置位：正在等一次 esp_wifi_connect 的结果 */
+static volatile bool s_attempt_failed = false; /* 事件回调置位：本次连接失败（断开事件），poll 据此提前判失败 */
+static bool s_was_connected = false;        /* poll 里跟踪上一次连接状态，用于打"已连接/掉线"日志 */
+static bool s_ntp_started = false;          /* SNTP 是否已启动（首次连上后启动一次） */
+static uint32_t s_try_ms = 0;               /* 本次连接尝试的开始时间（算单次超时） */
+static uint32_t s_next_attempt_ms = 0;      /* 下一次允许发起连接的时间（指数退避排期） */
+static uint32_t s_backoff_ms = WIFI_BACKOFF_MIN_MS; /* 当前重连退避间隔（失败一次翻倍，上限 WIFI_BACKOFF_MAX_MS） */
+static char s_ip[16] = "0.0.0.0";           /* 当前 IP 字符串（状态显示用） */
 
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -79,7 +79,7 @@ void gw_wifi_init(void)
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wcfg));
-    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));   /* 同 Arduino WiFi.setSleep(false) */
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));   /* 关闭 WiFi 省电模式，STA 不休眠 */
     ESP_ERROR_CHECK(esp_wifi_start());
     s_wifi_ready = true;
 }

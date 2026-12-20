@@ -131,6 +131,7 @@
 #define LINK_STM32_TIMEOUT_MS     30000u                /* 超过该时间没收到 STM32 帧视为离线 */
 #define LINK_CMD_QUEUE_LEN        8                     /* 待执行指令队列长度 */
 #define LINK_TX_SEQ_START         0x0001u               /* 下行帧 seq 起始值 */
+#define GW_CMD_DURATION_MAX_MS    86400000L             /* 继电器定时断开上限：24h（0x81 duration_ms 限幅，云端/AI 共用） */
 
 /* ===================== 6. NTP 对时（为 0x82 时间同步提供可信时间戳） ===================== */
 #define NTP_SERVER1               "ntp.aliyun.com"

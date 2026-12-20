@@ -166,7 +166,7 @@ extern "C" void app_main(void)
     gw_ai_init();
     gw_mode_init();     /* 读取 NVS 保存的模式（默认 GW_DEFAULT_MODE） */
 
-    /* 任务看门狗（FR-E-14）：主循环 5s 不喂狗 → panic 复位（同 Arduino 版 enableLoopWDT） */
+    /* 任务看门狗（FR-E-14）：主循环每到一轮喂一次狗，5s 不喂狗 → TWDT panic 复位 */
     esp_task_wdt_add(NULL);
 
     for (;;) {

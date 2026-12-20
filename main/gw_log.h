@@ -11,7 +11,7 @@
 #include "esp_timer.h"
 #include "config.h"
 
-/* 与 Arduino 的 millis() 同语义：开机以来的毫秒数（32 位，约 49.7 天回绕） */
+/* 开机以来毫秒数（32 位，约 49.7 天回绕） */
 static inline uint32_t millis(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000);
