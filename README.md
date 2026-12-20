@@ -37,7 +37,7 @@ ESP32-S3 通过串口接 STM32F407 的预留 WiFi 端口（UART5），把 STM32 
 
 - 串口参数：**115200 8N1**，3.3V TTL（ESP32-S3 引脚不耐 5V）
 - 引脚可在 `main/config.h` 的 `STM32_UART_RX_PIN` / `STM32_UART_TX_PIN` 修改
-- 调试日志/命令走 UART0 控制台（GPIO43/44 → 板载 CH343 → **COM5**，115200）
+- 调试日志/命令走 UART0 控制台（GPIO43/44 → 板载 CH343 → **COM5**，115200；串口号随插拔可能变，以设备管理器为准）
 - 继电器不需要 ESP32 接，全部由 STM32 控制
 
 ## 2. 编译 / 烧录（VS Code + ESP-IDF）
@@ -45,7 +45,7 @@ ESP32-S3 通过串口接 STM32F407 的预留 WiFi 端口（UART5），把 STM32 
 - 环境：ESP-IDF 扩展 2.3.0；IDF v5.3.6 在 `E:\esp\v5.3.6\esp-idf`；工具链 `C:\Espressif\tools`；target `esp32s3`
 - VS Code：打开本目录（`ESP32-S3N16R8\`）→ 状态栏选目标 `esp32s3`、端口 `COM5` → Build 🔨 / Flash ⚡ / Monitor
 
-命令行（PowerShell 7，本机实测 0 error 0 warning）：
+命令行（PowerShell 7，本机实测 0 error 0 warning；串口号以设备管理器为准，当前是 COM5，随插拔可能变）：
 
 ```powershell
 Set-Location 'C:\Users\PaleYonder\Desktop\FreeRTOS_LVGL_v11.3.0\ESP32-S3N16R8'

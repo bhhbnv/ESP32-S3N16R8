@@ -98,7 +98,7 @@ static void print_status(void)
     fflush(stdout);
 }
 
-/* 非阻塞按行读控制台（UART0 → COM5，115200）：回车触发一条命令，
+/* 非阻塞按行读控制台（UART0 → 板载 CH343 → PC 串口，当前 COM5，115200）：回车触发一条命令，
  * 支持 ai / mode [cloud|ai] / cmd / cfg / ts / status / help。 */
 static void serial_poll(void)
 {
