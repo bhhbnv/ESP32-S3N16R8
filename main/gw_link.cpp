@@ -3,6 +3,7 @@
 #include "gw_log.h"
 #include "gw_protocol.h"
 #include "gw_cloud.h"
+#include "gw_mode.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -208,9 +209,10 @@ static void handle_heartbeat(const uint8_t *payload, uint16_t len)
         LOG_W("0x02 bad json len=%u", (unsigned)len);
     }
 
-    /* 每条 0x02 都必须回 0x84，否则 STM32 30s 后判链路断开 */
-    char ack[32];
-    snprintf(ack, sizeof(ack), "{\"online\":%d}", gw_cloud_is_online() ? 1 : 0);
+    /* 每条 0x02 都必须回 0x84，否则 STM32 30s 后判链路断开；带 mode 供 STM32 屏幕开关同步 */
+    char ack[48];
+    snprintf(ack, sizeof(ack), "{\"online\":%d,\"mode\":%d}",
+             gw_cloud_is_online() ? 1 : 0, gw_mode_get());
     send_frame(GW_MSG_HB_ACK, next_tx_seq(), ack);
     LOG_D("0x02 heartbeat -> 0x84 %s", ack);
 }
@@ -317,6 +319,20 @@ static void handle_exec_result(const uint8_t *payload, uint16_t len)
     notify_done(&copy, result == 0, (int)result, (int)state);
 }
 
+/* 收到 0x05 运行模式切换：{"mode":0|1}（0=cloud，1=ai）；复用 gw_mode_set（写 NVS、处理云/AI 切换），不回 ACK */
+static void handle_mode_set(const uint8_t *payload, uint16_t len)
+{
+    cJSON *root = cJSON_Parse((const char *)payload);
+    long v = -1;
+    if (root == NULL || !gw_get_int(root, "mode", &v) || (v != GW_MODE_CLOUD && v != GW_MODE_AI)) {
+        LOG_W("0x05 bad mode payload len=%u", (unsigned)len);
+    } else {
+        gw_mode_set((int)v);
+        LOG_I("0x05 mode set -> %s", gw_mode_name());
+    }
+    if (root) cJSON_Delete(root);
+}
+
 static void on_frame(uint8_t type, uint16_t seq, const uint8_t *payload, uint16_t len)
 {
     s_last_rx_ms = millis();
@@ -325,6 +341,7 @@ static void on_frame(uint8_t type, uint16_t seq, const uint8_t *payload, uint16_
     case GW_MSG_HEARTBEAT:   handle_heartbeat(payload, len); break;
     case GW_MSG_ACK:         handle_ack(seq, payload, len); break;
     case GW_MSG_EXEC_RESULT: handle_exec_result(payload, len); break;
+    case GW_MSG_MODE_SET:    handle_mode_set(payload, len); break;
     default:
         LOG_D("rx unknown frame type=0x%02X seq=%u len=%u", type, (unsigned)seq, (unsigned)len);
         break;

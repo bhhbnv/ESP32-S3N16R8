@@ -27,6 +27,7 @@
 #define GW_MSG_HEARTBEAT         0x02u   /* STM32 -> ESP32 心跳/状态 */
 #define GW_MSG_ACK               0x03u   /* STM32 -> ESP32 指令应答（ACK/NACK） */
 #define GW_MSG_EXEC_RESULT       0x04u   /* STM32 -> ESP32 执行结果 */
+#define GW_MSG_MODE_SET          0x05u   /* STM32 -> ESP32 运行模式切换（{"mode":0|1}，0=cloud 1=ai） */
 #define GW_MSG_CMD               0x81u   /* ESP32 -> STM32 执行器指令 */
 #define GW_MSG_TIME_SYNC         0x82u   /* ESP32 -> STM32 时间同步 */
 #define GW_MSG_CONFIG            0x83u   /* ESP32 -> STM32 配置下发 */
