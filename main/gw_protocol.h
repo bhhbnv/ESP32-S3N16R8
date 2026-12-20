@@ -22,7 +22,7 @@
 #define GW_FRAME_OVERHEAD        10u
 #define GW_FRAME_MAX_SIZE        (GW_FRAME_MAX_PAYLOAD + GW_FRAME_OVERHEAD)
 
-/* 消息类型（需求文档 7.2） */
+/* 消息类型（需求文档 7.2；其中 0x05 为本项目扩展，需求文档之外，STM32 屏幕开关切 ESP32 模式用） */
 #define GW_MSG_SENSOR            0x01u   /* STM32 -> ESP32 传感器数据 */
 #define GW_MSG_HEARTBEAT         0x02u   /* STM32 -> ESP32 心跳/状态 */
 #define GW_MSG_ACK               0x03u   /* STM32 -> ESP32 指令应答（ACK/NACK） */
