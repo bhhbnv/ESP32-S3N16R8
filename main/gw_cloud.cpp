@@ -284,9 +284,11 @@ static void sensor_to_datas(const gw_sensor_t *s, char *out, size_t size)
              DP_RELAY_CH5, s->relay[4]);
 }
 
-/* 每收到一帧 STM32 0x01 传感器数据：进缓存，联网时由 poll 按顺序发出 */
+/* 每收到一帧 STM32 0x01 传感器数据：进缓存，联网时由 poll 按顺序发出。
+ * AI 模式不连云、缓存没人消费，就不必进缓存（否则满 200 条后每帧都打警告刷屏日志）。 */
 static void on_sensor(const gw_sensor_t *s)
 {
+    if (!gw_mode_is_cloud()) return;
     char datas[OFFLINE_CACHE_ITEM_LEN];
     sensor_to_datas(s, datas, sizeof(datas));
     cache_push(datas);

@@ -57,7 +57,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 
 板型选项不用点 menuconfig，都在 `sdkconfig.defaults`（16MB Flash、8MB OPI PSRAM、`partitions.csv` 3MB app、240MHz、FreeRTOS 1000Hz、主任务栈 8KB、TWDT panic、SNTP 3 服务器）。改了 `sdkconfig.defaults` 后删掉 `sdkconfig` 重新 build 即可生效。
 
-构建结果（2026-12-20，当前构建 = 已烧录 COM5 这份，AI 已启用）：`ESP32-S3N16R8.bin` 1,031,104 B（0xfbbc0，3MB 分区剩 67%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
+构建结果（2026-12-20，当前构建 = 已烧录 COM5 这份，AI 已启用）：`ESP32-S3N16R8.bin` 1,031,120 B（0xfbbd0，3MB 分区剩 67%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
 
 ## 3. 配置（全部在 `main/config.h`）
 
