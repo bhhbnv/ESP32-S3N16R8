@@ -267,23 +267,21 @@ static void dedup_add(const char *id)
 }
 
 /* ---------------- 数据上报 ---------------- */
+/* 把传感器快照拼成平台 t=3 的 datas JSON：只发平台设备上存在的 12 个数据点
+ * （7 个传感器 + 5 个继电器状态点，标识见 config.h 的 DP_* 映射；
+ *  平台当前把它们都当传感器存值，不能当执行器下发）。 */
 static void sensor_to_datas(const gw_sensor_t *s, char *out, size_t size)
 {
-    uint8_t rb = 0;
-    for (int i = 0; i < GW_RELAY_COUNT; i++) if (s->relay[i]) rb |= (uint8_t)(1u << i);
-
     snprintf(out, size,
              "{\"%s\":%.1f,\"%s\":%.1f,\"%s\":%d,\"%s\":%d,\"%s\":%d,"
-             "\"%s\":%d,\"%s\":%d,\"%s\":%d,"
-             "\"%s\":%d,\"%s\":%d,\"%s\":%d,\"%s\":%d,\"%s\":%d,"
-             "\"%s\":%d,\"%s\":%d}",
+             "\"%s\":%d,\"%s\":%d,"
+             "\"%s\":%d,\"%s\":%d,\"%s\":%d,\"%s\":%d,\"%s\":%d}",
              DP_TEMP, s->temp, DP_HUMI, s->humi,
              DP_SOIL1, s->soil1, DP_SOIL2, s->soil2, DP_SOIL3, s->soil3,
-             DP_HUMAN, s->human, DP_HUMAN1, s->human1, DP_HUMAN2, s->human2,
+             DP_HUMAN1, s->human1, DP_HUMAN2, s->human2,
              DP_RELAY_CH1, s->relay[0], DP_RELAY_CH2, s->relay[1],
              DP_RELAY_CH3, s->relay[2], DP_RELAY_CH4, s->relay[3],
-             DP_RELAY_CH5, s->relay[4],
-             DP_RELAY_STATE, (int)rb, DP_ONLINE, gw_cloud_is_online() ? 1 : 0);
+             DP_RELAY_CH5, s->relay[4]);
 }
 
 /* 每收到一帧 STM32 0x01 传感器数据：进缓存，联网时由 poll 按顺序发出 */
