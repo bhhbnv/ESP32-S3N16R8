@@ -18,9 +18,11 @@ ESP32-S3 通过串口接 STM32F407 的预留 WiFi 端口（UART5），把 STM32 
 | `main/gw_ai.h/.cpp` | AI 分析任务（esp_http_client HTTPS，OpenAI 兼容接口），解析 AI 返回的 `commands` 并下发 STM32 |
 | `main/gw_mode.h/.cpp` | 运行模式切换（cloud / ai），NVS 持久化 |
 | `main/gw_wifi.h/.cpp` | WiFi STA 连接管理（指数退避重连）+ SNTP 对时 |
+| `main/gw_sha256.h/.cpp` | 自带 SHA-256（云平台安全鉴权用，仅 `CLOUD_AUTH_MODE=1` 时编译） |
 | `main/gw_log.h` | LOG_E/W/I/D 分级日志（printf → UART0 控制台）+ `millis()` |
 | `sdkconfig.defaults` | 板型默认配置（16MB Flash / OPI PSRAM / 240MHz / 1000Hz / WDT panic 等） |
 | `partitions.csv` | 分区表：nvs 0x9000/24K、phy 0xF000/4K、factory 0x10000/**3MB** |
+| `ESP32-S3N16R8配置使用情况.xlsx` | 端口映射表（Sheet1 端口分配 / Sheet2 接口与串口，版式同 STM32 的配置使用情况表） |
 
 ---
 
@@ -55,7 +57,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 
 板型选项不用点 menuconfig，都在 `sdkconfig.defaults`（16MB Flash、8MB OPI PSRAM、`partitions.csv` 3MB app、240MHz、FreeRTOS 1000Hz、主任务栈 8KB、TWDT panic、SNTP 3 服务器）。改了 `sdkconfig.defaults` 后删掉 `sdkconfig` 重新 build 即可生效。
 
-构建结果（2026-12-19）：`ESP32-S3N16R8.bin` 393,584 B（3MB 分区剩 87%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
+构建结果（2026-12-20）：`ESP32-S3N16R8.bin` 395,232 B（0x607e0，3MB 分区剩 87%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
 
 ## 3. 配置（全部在 `main/config.h`）
 
@@ -154,15 +156,18 @@ CRC-16/MODBUS（初值 0xFFFF，多项式 0xA001），覆盖 ver ~ payload
 
 串口终端（115200）输入：
 
-- `status`：打印 模式 / WiFi / 云平台 / STM32 链路 / 传感器 / AI / 堆内存 状态
+- `status`：打印 模式 / WiFi / 云平台 / STM32 链路（含 last_rx、frames_ok、crc_err）/ 传感器 / STM32 固件 / AI / 堆内存 状态
 - `mode` / `mode cloud` / `mode ai`：查询 / 切换运行模式（见 4.1）
 - `ai`：立即触发一次 AI 分析
+- `cmd <ch 0-5> <on|off|toggle> [duration_ms]`：手动下发 0x81 继电器指令（ch=0 全部；WiFi/云没配时联调 STM32 用）
+- `cfg <report_ms> <heartbeat_ms>`：手动下发 0x83 配置（0=不改该字段）
+- `ts <unix_ts>`：手动下发 0x82 时间同步（不等 NTP）
 - `help`：命令列表
 
 日志级别由 `config.h` 的 `GW_LOG_LEVEL` 控制（`GW_LOG_LVL_I`=默认，`GW_LOG_LVL_W`=只看警告/错误，`GW_LOG_LVL_D`=最详细）。
 
 上电后预期日志顺序：IDF 启动日志（PSRAM 8192K、240MHz）→ `ESP32-S3 N16R8 gateway (ESP-IDF) fw=1.0.0` → `STM32 UART1 ready` → `offline cache ready ... in PSRAM` → `AI task started` → `mode: cloud (default=0)` → `WiFi connecting ...` → `WiFi connected` → `NTP sync started` → `cloud connecting ...` → `cloud ONLINE` → `cloud PUSH ...`；
-若看到 `0x02 heartbeat -> 0x84` 说明和 STM32 串口已通。
+看到 `STM32 link UP: frames_ok=N crc_err=0`、`first 0x01 from STM32: ...`、`first 0x02 heartbeat from STM32: ...` 说明和 STM32 串口已通。
 
 ## 8. 已实现的需求条目（ESP32 侧）
 
