@@ -57,7 +57,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 
 板型选项不用点 menuconfig，都在 `sdkconfig.defaults`（16MB Flash、8MB OPI PSRAM、`partitions.csv` 3MB app、240MHz、FreeRTOS 1000Hz、主任务栈 8KB、TWDT panic、SNTP 3 服务器）。改了 `sdkconfig.defaults` 后删掉 `sdkconfig` 重新 build 即可生效。
 
-构建结果（2026-12-20）：`ESP32-S3N16R8.bin` 395,536 B（0x60910，3MB 分区剩 87%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
+构建结果（2026-12-20，当前构建 = 已烧录 COM5 这份）：`ESP32-S3N16R8.bin` 841,600 B（0xcd780，3MB 分区剩 73%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
 
 ## 3. 配置（全部在 `main/config.h`）
 
@@ -65,7 +65,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 
 | 宏 | 填什么 |
 | --- | --- |
-| `WIFI_SSID` / `WIFI_PASS` | 2.4GHz WiFi 名称/密码（**待填**） |
+| `WIFI_SSID` / `WIFI_PASS` | 2.4GHz WiFi 名称/密码（已填） |
 | `CLOUD_DEVICE` | 新大陆云平台上的**设备标识**（已填：`WTC_1145`，项目 127993 设备 100008249） |
 | `CLOUD_KEY` | 平台添加设备时生成的**传输密钥 SecretKey**（普通鉴权方式，已填） |
 | `AI_API_KEY` | AI 服务商的 API 密钥（`sk-...`，**待填**） |
@@ -75,7 +75,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 - AI 服务商默认是 DeepSeek（`AI_API_URL` / `AI_MODEL`）。换别家只改这两个宏，预设见 `config.h` 注释（OpenAI / 通义千问 / 豆包 / 智谱）。
 - `AI_ANALYZE_PERIOD_MS`：AI 自动分析周期，默认 60000ms（60s）；设 0 关闭周期分析，仅手动触发。
 - `CLOUD_AUTH_MODE`：0=普通鉴权（默认）；1=安全鉴权（需同时填 `CLOUD_PROJECT_ID`，依赖 NTP 对时）。
-- 数据点标识 `DP_xxx` 默认是 `temp/humi/soil1~3/human/human1/human2/relay1~5/relay_state/online`，必须与平台上创建的传感器/执行器标识**完全一致**。
+- 数据点标识 `DP_*` 映射到平台设备 WTC_1145 原有的“智慧农业_12”模板点：`DHT11_temp`/`DHT11_hum`/`Land_1~3`/`SR501_1~2`、`Key_LED`/`Key_Buzzer`/`Key_water1`/`Key_water2`/`Key_5`；必须与平台上的标识**完全一致**。
 
 ## 4. 新大陆云平台侧
 
@@ -87,20 +87,24 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 - 命令：平台下发 `{"t":5,"cmdid":"...","apitag":"...","data":...}` → ESP32 转 0x81 给 STM32，执行完回 `{"t":6,"cmdid":"...","status":0/1,"data":{...}}`
 - 心跳：ESP32 每 25s 发 `$#AT#`，平台回 `$OK##`（平台 60s 无交互会断连接）
 
-**平台上要建的传感器（只读）**，标识与 `config.h` 一致：
-`temp`、`humi`、`soil1`、`soil2`、`soil3`、`human`、`human1`、`human2`、`relay_state`、`online`
+**平台设备 WTC_1145 上现有的数据点（“智慧农业_12”模板，12 个）**：
 
-**平台上要建的执行器（可写）及命令约定**：
+- 传感器（只上报）：`DHT11_temp`（温度）、`DHT11_hum`（湿度）、`SR501_1`/`SR501_2`（人体红外1/2）、`Land_1~3`（土壤湿度1~3）
+- 继电器状态点：`Key_LED`、`Key_Buzzer`、`Key_water1`、`Key_water2`、`Key_5`（继电器1~5；模板里标“上报和下发”，但平台 API 里它们列在 Sensors、Actuators 为空，目前只能当上报点）
+
+代码 `DP_*` 已映射到以上 12 个标识，`sensor_to_datas()` 只上报这 12 个点。
+
+**命令 apitag 约定**：
 
 | apitag | data 示例 | 作用 |
 | --- | --- | --- |
-| `relay1` ~ `relay5` | `1` / `0` / `"on"` / `"off"` / `{"action":"on","duration_ms":0}` | 单路继电器 |
-| `relay_all` 或 `relay` | 同上 | 全部通道（ch=0） |
-| `relay_state` | 位图数字 `0~31` | 逐路比较，只下发有变化的通道 |
-| `config` | `{"report_ms":5000,"heartbeat_ms":10000}` | 转 0x83 配置下发 STM32 |
-| `ai` / `ai_ask` / `ai_trigger` | 任意 | 立即触发一次 AI 分析 |
+| `Key_LED` ~ `Key_5`（`DP_RELAY_CH1~5`） | `true`/`false` / `1`/`0` / `"on"`/`"off"` / `{"action":"on","duration_ms":0}` | 单路继电器 1~5 |
+| `relay_all` 或 `relay` | 同上 | 全部通道（ch=0，扩展名，平台未建执行器） |
+| `relay_state` | 位图数字 `0~31` | 逐路比较，只下发有变化的通道（扩展名） |
+| `config` | `{"report_ms":5000,"heartbeat_ms":10000}` | 转 0x83 配置下发 STM32（扩展名） |
+| `ai` / `ai_ask` / `ai_trigger` | 任意 | 立即触发一次 AI 分析（扩展名） |
 
-> 如果平台把上传的某个 apitag 判为未定义导致 `t=4 status=1`，把 `config.h` 里对应的 `DP_*` 改成平台上实际建的名字，或删掉不用的数据点。
+> 如果平台把上传的某个 apitag 判为未定义导致 `t=4 status=1`，把 `config.h` 里对应的 `DP_*` 改成平台上实际的名字。
 
 ### 4.1 两种运行模式与切换（新大陆云平台 / AI）
 
@@ -144,7 +148,7 @@ CRC-16/MODBUS（初值 0xFFFF，多项式 0xA001），覆盖 ver ~ payload
 | type | 方向 | 说明 |
 | --- | --- | --- |
 | 0x01 | STM32→ESP32 | 传感器数据（约 5s + 变化立即），进上报缓存 |
-| 0x02 | STM32→ESP32 | 心跳（10s），收到必回 0x84 `{"online":0/1}` |
+| 0x02 | STM32→ESP32 | 心跳（10s），收到必回 0x84 `{"online":0/1,"mode":0/1}` |
 | 0x03 | STM32→ESP32 | ACK/NACK，**seq 沿用 0x81 的 seq**，按 seq 匹配 |
 | 0x04 | STM32→ESP32 | 执行结果（含 state），按 cmd_id 匹配 |
 | 0x05 | STM32→ESP32 | 运行模式切换 `{"mode":0/1}`（0=cloud 1=ai），等价串口 `mode cloud`/`mode ai`，不回 ACK |
@@ -180,7 +184,7 @@ CRC-16/MODBUS（初值 0xFFFF，多项式 0xA001），覆盖 ver ~ payload
 | FR-E-07 指令按 cmdid 去重 | `gw_cloud.cpp: dedup_*` |
 | FR-E-08 断网缓存 200 条、重连按序补传（PSRAM） | `gw_cloud.cpp: cache_*` |
 | FR-E-09 NTP 对时 + 0x82 下发 STM32 | `gw_wifi.cpp: start_ntp` / `gw_link.cpp: poll_time_sync` |
-| FR-E-10 状态上报（online 数据点、心跳应答） | `gw_cloud.cpp` / `gw_link.cpp` |
+| FR-E-10 状态上报（心跳应答） | `gw_link.cpp`（0x84 带 online/mode；datas 里不发 online 点，平台无此点） |
 | FR-E-11 参数集中在 `config.h` | `main/config.h` |
 | FR-E-13 日志分级 | `gw_log.h` |
 | FR-E-14 看门狗 + 复位原因日志 | `main.cpp`（`esp_task_wdt_*` + `CONFIG_ESP_TASK_WDT_PANIC`） |

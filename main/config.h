@@ -19,8 +19,8 @@
 #define GW_DEFAULT_MODE           0
 
 /* ===================== 1. WiFi ===================== */
-#define WIFI_SSID                 "your-wifi-ssid"     /* 2.4GHz WiFi 名称 */
-#define WIFI_PASS                 "your-wifi-password" /* WiFi 密码 */
+#define WIFI_SSID                 "xixi"     /* 2.4GHz WiFi 名称 */
+#define WIFI_PASS                 "zhrmghgws1949" /* WiFi 密码 */
 #define WIFI_CONNECT_TIMEOUT_MS   15000u               /* 单次连接尝试最长等待 */
 #define WIFI_BACKOFF_MIN_MS       2000u                /* 重连指数退避下限 */
 #define WIFI_BACKOFF_MAX_MS       60000u               /* 重连指数退避上限（需求 FR-E-02） */
@@ -50,26 +50,30 @@
 #define CLOUD_AUTH_TIMEOUT_MS     10000u                /* 等待 CONN_RESP 超时 */
 #define CLOUD_PUSH_MIN_INTERVAL_MS 20u                  /* 两次上报之间最小间隔（防止刷爆平台） */
 
-/* 平台数据点（apitag）标识：必须与平台“传感器/执行器”里创建的标识完全一致 */
-#define DP_TEMP                   "temp"
-#define DP_HUMI                   "humi"
-#define DP_SOIL1                  "soil1"
-#define DP_SOIL2                  "soil2"
-#define DP_SOIL3                  "soil3"
-#define DP_HUMAN                  "human"               /* 两路人体红外位图 */
-#define DP_HUMAN1                 "human1"
-#define DP_HUMAN2                 "human2"
-#define DP_RELAY_CH1              "relay1"              /* 执行器：继电器1..5 */
-#define DP_RELAY_CH2              "relay2"
-#define DP_RELAY_CH3              "relay3"
-#define DP_RELAY_CH4              "relay4"
-#define DP_RELAY_CH5              "relay5"
-#define DP_RELAY_ALL              "relay_all"           /* 执行器：全部继电器 on/off */
-#define DP_RELAY_STATE            "relay_state"         /* 位图 0~31 */
-#define DP_ONLINE                 "online"              /* 网关在线 1/0 */
+/* 平台数据点（apitag）标识：与平台上设备 WTC_1145 的“智慧农业_12”模板 12 个点一致
+ * （平台 API 里这 12 个都列在 Sensors，Actuators 为空）。
+ *   传感器（只上报）：DHT11_temp / DHT11_hum / SR501_1 / SR501_2 / Land_1~3
+ *   继电器状态点    ：Key_LED / Key_Buzzer / Key_water1 / Key_water2 / Key_5
+ *                     （模板标“上报和下发”，但平台目前只把它们当上报点存值；
+ *                      如果平台以后把它们建成执行器，t=5 以这些 apitag 下发也能工作）
+ * 平台没有“人体红外位图 / relay_state / online”这几个点，上报 datas 里不发它们。 */
+#define DP_TEMP                   "DHT11_temp"   /* 温度（DHT11模块1，浮点） */
+#define DP_HUMI                   "DHT11_hum"    /* 湿度（DHT11模块2，浮点） */
+#define DP_SOIL1                  "Land_1"       /* 土壤湿度1（浮点） */
+#define DP_SOIL2                  "Land_2"       /* 土壤湿度2（整数） */
+#define DP_SOIL3                  "Land_3"       /* 土壤湿度3（浮点） */
+#define DP_HUMAN1                 "SR501_1"      /* 人体红外1（布尔） */
+#define DP_HUMAN2                 "SR501_2"      /* 人体红外2（布尔） */
+#define DP_RELAY_CH1              "Key_LED"      /* 继电器1（布尔，平台当前仅上报） */
+#define DP_RELAY_CH2              "Key_Buzzer"   /* 继电器2 */
+#define DP_RELAY_CH3              "Key_water1"   /* 继电器3 */
+#define DP_RELAY_CH4              "Key_water2"   /* 继电器4 */
+#define DP_RELAY_CH5              "Key_5"        /* 继电器5 */
 
 /* 平台命令 apitag 约定（t=5 命令请求）：
- *   relay1..relay5       data = 1/0/"on"/"off"/true/false/{"action":"on","duration_ms":0}
+ *   Key_LED / Key_Buzzer / Key_water1 / Key_water2 / Key_5（即 DP_RELAY_CH1..5）
+ *                        data = 1/0/"on"/"off"/true/false/{"action":"on","duration_ms":0}
+ *   以下扩展命令名平台没建执行器，可用调试工具/API 直接下发：
  *   relay_all / relay    data 同上，ch=0 全部通道
  *   relay_state          data = 位图数字 0~31（逐路比较后只下发有变化的通道）
  *   config               data = {"report_ms":5000,"heartbeat_ms":10000} → 转 0x83 下发 STM32
@@ -77,6 +81,8 @@
  */
 #define CLOUD_TAG_AI              "ai"                  /* 触发 AI 的 apitag（ai / ai_ask / ai_trigger 均可） */
 #define CLOUD_TAG_CONFIG          "config"
+#define DP_RELAY_ALL              "relay_all"           /* 扩展命令名：全部继电器 on/off */
+#define DP_RELAY_STATE            "relay_state"         /* 扩展命令名：位图 0~31 */
 
 /* 断网缓存（需求 FR-E-08）：缓存最近 N 条上报数据，重连后按时间顺序补传 */
 #define OFFLINE_CACHE_MAX         200
