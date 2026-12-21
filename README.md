@@ -57,7 +57,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 
 板型选项不用点 menuconfig，都在 `sdkconfig.defaults`（16MB Flash、8MB OPI PSRAM、`partitions.csv` 3MB app、240MHz、FreeRTOS 1000Hz、主任务栈 8KB、TWDT panic、SNTP 3 服务器）。改了 `sdkconfig.defaults` 后删掉 `sdkconfig` 重新 build 即可生效。
 
-构建结果（2026-12-20，当前构建 = 已烧录 COM5 这份，AI 已启用）：`ESP32-S3N16R8.bin` 1,031,120 B（0xfbbd0，3MB 分区剩 67%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
+构建结果（2026-12-21，`main` 分支审计整改后重建）：`ESP32-S3N16R8.bin` 1,031,120 B（0xfbbd0，3MB 分区剩 67%）。烧录布局：0x0 bootloader / 0x8000 partition-table / 0x10000 app（dio 80m 16MB）。
 
 ## 3. 配置（全部在 `main/config.h`）
 
@@ -68,7 +68,7 @@ idf.py -p COM5 monitor        # 115200 日志/命令，Ctrl+] 退出
 | `WIFI_SSID` / `WIFI_PASS` | 2.4GHz WiFi 名称/密码（已填） |
 | `CLOUD_DEVICE` | 新大陆云平台上的**设备标识**（已填：`WTC_1145`，项目 127993 设备 100008249） |
 | `CLOUD_KEY` | 平台添加设备时生成的**传输密钥 SecretKey**（普通鉴权方式，已填） |
-| `AI_API_KEY` | AI 服务商的 API 密钥（已填；`AI_API_URL` 用阿里云百炼兼容模式 `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`，`AI_MODEL`=`deepseek-v4.1-flash-1214`） |
+| `AI_API_KEY` | AI 服务商的 API 密钥（`main`/HEAD 为占位符 `AI_API_KEY`，是有意脱敏；要跑 AI 模式需本地填 URL/KEY 且**勿提交**，12-20 实测用的是本地填了真值的树。`AI_API_URL` 用阿里云百炼兼容模式 `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`，`AI_MODEL`=`deepseek-v4.1-flash-1214`）；空串或占位符按未配置处理 |
 
 可选：
 
@@ -151,7 +151,7 @@ CRC-16/MODBUS（初值 0xFFFF，多项式 0xA001），覆盖 ver ~ payload
 | 0x02 | STM32→ESP32 | 心跳（10s），收到必回 0x84 `{"online":0/1,"mode":0/1}` |
 | 0x03 | STM32→ESP32 | ACK/NACK，**seq 沿用 0x81 的 seq**，按 seq 匹配 |
 | 0x04 | STM32→ESP32 | 执行结果（含 state），按 cmd_id 匹配 |
-| 0x05 | STM32→ESP32 | 运行模式切换 `{"mode":0/1}`（0=cloud 1=ai），等价串口 `mode cloud`/`mode ai`，不回 ACK |
+| 0x05 | STM32→ESP32 | 运行模式切换 `{"mode":0/1}`（0=cloud 1=ai），等价串口 `mode cloud`/`mode ai`；切换成功后立即主动回一条 0x84 `{"online":N,"mode":N}`（STM32 侧据此确认并停止重发；mode 非法只告警不回包） |
 | 0x81 | ESP32→STM32 | 指令 `{"cmd_id","ts","ch","action","duration_ms"}`，1s 无 ACK 重发，最多 3 次 |
 | 0x82 | ESP32→STM32 | 时间同步 `{"ts":unix秒}`，NTP 对时成功后每 60s 发一次 |
 | 0x83 | ESP32→STM32 | 配置 `{"report_ms","heartbeat_ms"}` |

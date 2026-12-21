@@ -749,6 +749,9 @@ void gw_cloud_on_disable(void)
     s_state = CLOUD_ST_DISCONNECTED;
     s_rx_len = 0;
     s_conn_ms = 0;
+    /* 切到 AI 模式后不再上报；清空断网缓存，切回 cloud 时不会把旧传感器值当当前值补传 */
+    s_cache_head = 0;
+    s_cache_count = 0;
 }
 
 void gw_cloud_poll(void)

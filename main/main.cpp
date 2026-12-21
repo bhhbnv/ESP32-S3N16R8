@@ -91,7 +91,7 @@ static void print_status(void)
         printf("sensor      : no data from STM32 yet\r\n");
     }
     printf("ai          : key=%s busy=%d last=%s\r\n",
-           AI_API_KEY[0] ? "set" : "EMPTY", gw_ai_busy() ? 1 : 0, gw_ai_last_result());
+           gw_ai_configured() ? "set" : "EMPTY", gw_ai_busy() ? 1 : 0, gw_ai_last_result());
     printf("heap        : free=%lu  psram=%s\r\n", (unsigned long)esp_get_free_heap_size(),
            psram_found() ? "yes" : "no");
     printf("==================\r\n");

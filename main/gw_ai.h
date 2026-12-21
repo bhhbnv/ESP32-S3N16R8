@@ -10,6 +10,7 @@
 
 void gw_ai_init(void);
 void gw_ai_request_now(void);      /* 请求立即分析一次（线程安全，置标志即可） */
+bool gw_ai_configured(void);       /* AI_API_KEY / AI_API_URL 已填（非空且非占位符） */
 bool gw_ai_busy(void);
 const char *gw_ai_last_result(void);
 

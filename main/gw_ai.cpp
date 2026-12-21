@@ -29,6 +29,13 @@ static uint32_t s_ai_cmd_seq = 0;
 
 static char s_last_result[160] = "never run";
 
+/* config.h 里的占位符按“未配置”处理（空串同样未配置） */
+static bool ai_configured(void)
+{
+    return AI_API_KEY[0] != '\0' && strcmp(AI_API_KEY, "AI_API_KEY") != 0 &&
+           AI_API_URL[0] != '\0' && strcmp(AI_API_URL, "AI_API_URL") != 0;
+}
+
 /* 同一 AI 指令短时间窗口内不重复执行 */
 #define AI_SIG_RING 8
 static char     s_sig[AI_SIG_RING][24];
@@ -352,7 +359,7 @@ static void ai_task(void *arg)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(200));
 
-        if (AI_API_KEY[0] == '\0') continue;
+        if (!ai_configured()) continue;
 
         bool force = s_force;
         /* 周期自动分析只在 AI 模式跑；force（串口 ai / 云命令 ai）在任何模式都有效，属手动一次性 */
@@ -383,7 +390,7 @@ void gw_ai_init(void)
     s_last_result[0] = '\0';
     snprintf(s_last_result, sizeof(s_last_result), "never run");
     xTaskCreatePinnedToCore(ai_task, "gw_ai", 16384, NULL, 1, &s_task_handle, 0);
-    LOG_I("AI task started (%s)", AI_API_KEY[0] ? "key configured" : "AI_API_KEY empty, disabled");
+    LOG_I("AI task started (%s)", ai_configured() ? "configured" : "AI_API_KEY/AI_API_URL not configured, disabled");
 }
 
 void gw_ai_request_now(void)
@@ -393,4 +400,5 @@ void gw_ai_request_now(void)
 }
 
 bool gw_ai_busy(void) { return s_busy; }
+bool gw_ai_configured(void) { return ai_configured(); }
 const char *gw_ai_last_result(void) { return s_last_result; }

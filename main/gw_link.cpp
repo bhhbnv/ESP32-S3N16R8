@@ -319,7 +319,9 @@ static void handle_exec_result(const uint8_t *payload, uint16_t len)
     notify_done(&copy, result == 0, (int)result, (int)state);
 }
 
-/* 收到 0x05 运行模式切换：{"mode":0|1}（0=cloud，1=ai）；复用 gw_mode_set（写 NVS、处理云/AI 切换），不回 ACK */
+/* 收到 0x05 运行模式切换：{"mode":0|1}（0=cloud，1=ai）；复用 gw_mode_set（写 NVS、处理云/AI 切换）。
+ * 切换成功后立即主动回一条 0x84（payload 与心跳应答一致），STM32 侧据此确认并停止 0x05 超时重发；
+ * mode 非法时只打警告、不回包。 */
 static void handle_mode_set(const uint8_t *payload, uint16_t len)
 {
     cJSON *root = cJSON_Parse((const char *)payload);
@@ -329,6 +331,11 @@ static void handle_mode_set(const uint8_t *payload, uint16_t len)
     } else {
         gw_mode_set((int)v);
         LOG_I("0x05 mode set -> %s", gw_mode_name());
+        char ack[48];
+        snprintf(ack, sizeof(ack), "{\"online\":%d,\"mode\":%d}",
+                 gw_cloud_is_online() ? 1 : 0, gw_mode_get());
+        send_frame(GW_MSG_HB_ACK, next_tx_seq(), ack);
+        LOG_D("0x05 -> 0x84 %s", ack);
     }
     if (root) cJSON_Delete(root);
 }
