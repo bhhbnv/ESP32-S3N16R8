@@ -96,7 +96,7 @@
  *   豆包     : "https://ark.cn-beijing.volces.com/api/v3/chat/completions"          "（方舟推理接入点 ID）"
  *   智谱     : "https://open.bigmodel.cn/api/paas/v4/chat/completions"              "glm-4-flash"
  */
-#define AI_API_URL                "AI_API_URL"
+#define AI_API_URL                "AI_API_URL"                 /* 填你的 AI 接口 URL（DeepSeek/OpenAI/通义千问/豆包/智谱 等） */
 #define AI_API_KEY                "AI_API_KEY"                    /* 填你的 API 密钥（sk-...） */
 #define AI_MODEL                  "deepseek-v4.1-flash-1214"
 #define AI_ANALYZE_PERIOD_MS      60000u                /* 周期自动分析间隔；0 = 只手动触发 */
