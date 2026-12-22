@@ -98,8 +98,6 @@
  */
 #define AI_API_URL                "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"       /* 填你的服务商 URL（兼容 OpenAI Chat Completions） */       /* 填你的服务商 URL */
 #define AI_API_KEY                "sk-ws-H.XLIRDRL.UDVf.MEUCIHE902Gnzn2wiyPljn60jYoo1tLk9eBzMP2kstoWBe3YAiEAgGUidsaGIpj7dP0tkE_8KmK_TW1MxA865u5CDzgRtTo"                    /* 填你的 API 密钥（sk-...） */
-#define AI_API_URL                "AI_API_URL"                 /* 填你的 AI 接口 URL（DeepSeek/OpenAI/通义千问/豆包/智谱 等） */
-#define AI_API_KEY                "AI_API_KEY"                    /* 填你的 API 密钥（sk-...） */
 #define AI_MODEL                  "deepseek-v4.1-flash-1214"
 #define AI_ANALYZE_PERIOD_MS      60000u                /* 周期自动分析间隔；0 = 只手动触发 */
 #define AI_HTTP_TIMEOUT_MS        20000u                /* HTTPS 请求超时 */
