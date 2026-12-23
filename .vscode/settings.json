@@ -23,7 +23,7 @@
     "board/esp32s3-builtin.cfg"
   ],
   "idf.port": "COM5",
-  "idf.currentSetup": "E:\\esp\\v5.3.6\\esp-idf",
+  "idf.currentSetup": "F:\\esp\\v5.5.7\\esp-idf",
   "idf.customExtraVars": {
     "IDF_TARGET": "esp32s3"
   },
